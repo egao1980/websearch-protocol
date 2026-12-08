@@ -118,3 +118,33 @@
               '(nil nil)
             (run))
           (run)))))
+
+(deftest page-text-through-html-protocol
+  (let ((text (websearch-protocol:strip-html-tags
+               (concatenate 'string
+                            "<div>One</div><p>Two&nbsp;<b>bold</b>&#33;</p>"
+                            "<!-- gone --><noscript>no</noscript>"
+                            "<template>tpl</template><li>caf&eacute;</li>"))))
+    (ok (equal "One Two bold! café" text))))
+
+(deftest body-string-utf-8-else-latin-1
+  (ok (equal "é" (websearch-protocol::%body-string
+                  (coerce #(195 169) '(vector (unsigned-byte 8))))))
+  (ok (equal "é" (websearch-protocol::%body-string
+                  (coerce #(233) '(vector (unsigned-byte 8)))))))
+
+(deftest binary-urls-from-mime-protocol
+  (dolist (url '("https://ex.test/a.zip" "https://ex.test/a.tar.gz?x=1"
+                 "https://ex.test/a.tgz" "https://ex.test/f.woff2"
+                 "https://ex.test/i.PNG#frag" "https://ex.test/v.mp4"))
+    (ok (websearch-protocol::%binary-url-p url) url))
+  (dolist (url '("https://ex.test/" "https://ex.test/page.html"
+                 "https://ex.test/doc.pdf" "https://ex.test/x.php?a.zip"
+                 "https://ex.test/data.json" "https://ex.test/pic.svg"))
+    (ng (websearch-protocol::%binary-url-p url) url)))
+
+(deftest media-type-parameters-and-case
+  (ok (equal "text/html"
+             (websearch-protocol::%media-type "Text/HTML; charset=\"utf-8\"")))
+  (ok (null (websearch-protocol::%media-type "")))
+  (ok (null (websearch-protocol::%media-type "not a type"))))
