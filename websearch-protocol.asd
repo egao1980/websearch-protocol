@@ -1,9 +1,15 @@
 (defsystem "websearch-protocol"
-  :version "0.1.1"
+  :version "0.2.0"
   :description "CLOS web search protocol for cl-stack (SearXNG JSON + fetch-page)"
   :author "egao1980"
   :license "MIT"
-  :depends-on ()
+  :depends-on ((:version "http-protocol" "0.5.0")
+               (:version "json-protocol" "0.3.0")
+               (:version "encoding-protocol" "0.3.0")
+               (:version "html-protocol" "0.1.3")
+               (:version "html-backend-plump" "0.1.3")
+               (:version "mime-protocol" "0.4.0")
+               "quri")
   :properties (:cl-repo
                (:ci (:with ("websearch-protocol/capability"))))
   :serial t
@@ -16,7 +22,7 @@
   :in-order-to ((test-op (test-op "websearch-protocol/tests"))))
 
 (defsystem "websearch-protocol/capability"
-  :version "0.1.1"
+  :version "0.2.0"
   :description "capability-protocol :web-search adapter over websearch-protocol"
   :author "egao1980"
   :license "MIT"

@@ -59,22 +59,7 @@
 (defmethod fetch-page ((backend null) url)
   (fetch-page (%ensure-backend backend) url))
 
-;;; --- soft-use helpers ------------------------------------------------------
-
-(defun %find-symbol (package name)
-  (let ((pkg (find-package package)))
-    (and pkg (find-symbol name pkg))))
-
-(defun %bound-symbol-value (package name)
-  (let ((s (%find-symbol package name)))
-    (and s (boundp s) (symbol-value s))))
-
-(defun %funcall (package name &rest args)
-  (let ((s (%find-symbol package name)))
-    (unless (and s (fboundp s))
-      (error 'websearch-error
-             :message (format nil "~a:~a is not available" package name)))
-    (apply (fdefinition s) args)))
+;;; --- helpers ---------------------------------------------------------------
 
 (defun %as-list (object)
   (cond
@@ -107,23 +92,16 @@
        nil)
       (t nil))))
 
-(defun %soft-utf8 (octets)
-  (let ((decode (%find-symbol :encoding-protocol "DECODE")))
-    (when (and decode (fboundp decode))
-      (ignore-errors (funcall decode octets :encoding :utf-8)))))
-
 (defun %body-string (body)
+  "Response BODY as a string: UTF-8, or Latin-1 when the octets are not UTF-8."
   (cond
     ((stringp body) body)
     ((null body) "")
     ((and (vectorp body) (not (stringp body)))
-     (or (%soft-utf8 body)
-         (map 'string #'code-char body)))
+     (handler-case (encoding-protocol:decode body :encoding :utf-8 :strict t)
+       (encoding-protocol:encoding-error ()
+         (encoding-protocol:decode body :encoding :latin-1))))
     (t (princ-to-string body))))
-
-(defun %http-bound-p ()
-  (or (%bound-symbol-value :http-protocol "*HTTP-BACKEND*")
-      (%bound-symbol-value :http-protocol "*HTTP-CLIENT*")))
 
 (defvar *search-web-timeout* 45
   "Seconds for SearXNG /search. Passed as http-protocol request :timeout.")
@@ -132,43 +110,31 @@
   "Seconds for fetch-page GET. Fat/binary URLs must not hang the caller.")
 
 (defun %http-get (url &key params headers timeout)
-  "GET URL via http-protocol SEND when a client/backend is bound.
-   TIMEOUT is a number, plist, or HTTP-TIMEOUT (see http-protocol)."
-  (unless (%http-bound-p)
-    (error 'websearch-error
-           :message "http-protocol client/backend is not bound"))
-  (let* ((backend (%bound-symbol-value :http-protocol "*HTTP-BACKEND*"))
-         (make-client (%find-symbol :http-protocol "MAKE-HTTP-CLIENT"))
-         (client (or (%bound-symbol-value :http-protocol "*HTTP-CLIENT*")
-                     (and backend make-client (fboundp make-client)
-                          (funcall make-client backend))))
-         (make-req (%find-symbol :http-protocol "MAKE-HTTP-REQUEST"))
-         (send (%find-symbol :http-protocol "SEND"))
-         (request (when (and make-req (fboundp make-req))
-                    (apply make-req
-                           :method :get :url url
-                           (append (when params (list :params params))
-                                   (when headers (list :headers headers))
-                                   (when timeout (list :timeout timeout)))))))
-    (unless (and backend client send (fboundp send) request)
+  "GET URL through http-protocol:SEND on *HTTP-BACKEND* (and *HTTP-CLIENT*, or a
+   fresh client). TIMEOUT is a number, plist, or HTTP-TIMEOUT (see http-protocol)."
+  (let ((backend http-protocol:*http-backend*))
+    (unless backend
       (error 'websearch-error
-             :message "http-protocol SEND requires *http-backend*"))
-    (handler-case (funcall send backend client request)
-      (websearch-error (c)
-        (error c))
-      (error (c)
-        (error 'websearch-error
-               :message (format nil "http GET failed: ~a" c))))))
+             :message "http-protocol *http-backend* is not bound"))
+    (let ((client (or http-protocol:*http-client*
+                      (http-protocol:make-http-client backend)))
+          (request (apply #'http-protocol:make-http-request
+                          :method :get :url url
+                          (append (when params (list :params params))
+                                  (when headers (list :headers headers))
+                                  (when timeout (list :timeout timeout))))))
+      (handler-case (http-protocol:send backend client request)
+        (websearch-error (c)
+          (error c))
+        (error (c)
+          (error 'websearch-error
+                 :message (format nil "http GET failed: ~a" c)))))))
 
 (defun %response-status (response)
-  (let ((fn (%find-symbol :http-protocol "RESPONSE-STATUS")))
-    (when (and fn (fboundp fn))
-      (funcall fn response))))
+  (http-protocol:response-status response))
 
 (defun %response-body (response)
-  (let ((fn (%find-symbol :http-protocol "RESPONSE-BODY")))
-    (when (and fn (fboundp fn))
-      (funcall fn response))))
+  (http-protocol:response-body response))
 
 (defun %check-http-status (status)
   (cond
@@ -183,76 +149,56 @@
             :message (format nil "HTTP ~a" status)))))
 
 (defun %json-decode (source)
-  (let* ((decode (%find-symbol :json-protocol "DECODE"))
-         (backend (%find-symbol :json-protocol "*JSON-BACKEND*")))
-    (unless (and decode (fboundp decode) backend (boundp backend)
-                 (symbol-value backend))
-      (error 'websearch-error
-             :message "json-protocol *json-backend* is unbound"))
-    (funcall decode source)))
+  (unless json-protocol:*json-backend*
+    (error 'websearch-error
+           :message "json-protocol *json-backend* is unbound"))
+  (json-protocol:decode source))
 
 ;;; --- page text -------------------------------------------------------------
 
-(defun %html-entity-char (name)
-  (cond
-    ((string= name "amp") #\&)
-    ((string= name "lt") #\<)
-    ((string= name "gt") #\>)
-    ((string= name "quot") #\")
-    ((string= name "apos") #\')
-    ((string= name "nbsp") #\Space)
-    ((and (plusp (length name)) (char= (char name 0) #\#))
-     (let* ((hex (and (> (length name) 1) (char-equal (char name 1) #\x)))
-            (digits (subseq name (if hex 2 1)))
-            (code (ignore-errors
-                    (parse-integer digits :radix (if hex 16 10)))))
-       (when (and code (<= 0 code #x10FFFF) (code-char code))
-         (code-char code))))
-    (t nil)))
+(defparameter +skipped-elements+ '("script" "style" "noscript" "template")
+  "Elements whose content is not page text.")
+
+(defparameter +inline-elements+
+  '("a" "abbr" "b" "bdi" "bdo" "cite" "code" "data" "dfn" "em" "i" "kbd" "mark"
+    "q" "s" "samp" "small" "span" "strong" "sub" "sup" "time" "u" "var")
+  "Elements that do not break words; any other element is a word boundary.")
+
+(defun %page-text (node)
+  "Readable text of html-protocol NODE: text nodes in document order, script /
+   style / noscript / template and comments dropped, whitespace collapsed."
+  (let ((out (make-string-output-stream))
+        (last-space t))
+    (labels ((emit (string)
+               (loop for ch across string
+                     do (if (or (member ch '(#\Space #\Tab #\Newline #\Return #\Page))
+                             (= (char-code ch) 160))
+                            (unless last-space
+                              (write-char #\Space out)
+                              (setf last-space t))
+                            (progn (write-char ch out)
+                                   (setf last-space nil)))))
+             (walk (n)
+               (cond
+                 ((html-protocol:html-text-p n)
+                  (emit (html-protocol:html-text-data n)))
+                 ((html-protocol:html-element-p n)
+                  (let* ((name (html-protocol:html-element-name n))
+                         (block-p (not (member name +inline-elements+
+                                               :test #'string-equal))))
+                    (unless (member name +skipped-elements+ :test #'string-equal)
+                      (when block-p (emit " "))
+                      (mapc #'walk (html-protocol:html-element-children n))
+                      (when block-p (emit " ")))))
+                 ((html-protocol:html-document-p n)
+                  (mapc #'walk (html-protocol:html-document-children n))))))
+      (walk node))
+    (string-trim '(#\Space) (get-output-stream-string out))))
 
 (defun strip-html-tags (html)
-  "Drop comments, script/style/noscript, and tags. Decode a few entities.
-   Collapse whitespace. Used when no HTML / doc-extract backend is bound."
-  (let* ((s (%body-string html))
-         (out (make-string-output-stream))
-         (i 0)
-         (n (length s))
-         (last-space t))
-    (labels ((starts-p (lit)
-               (and (<= (+ i (length lit)) n)
-                    (string-equal s lit :start1 i :end1 (+ i (length lit)))))
-             (skip-until (lit)
-               (let ((pos (search lit s :start2 i :test #'char-equal)))
-                 (setf i (if pos (+ pos (length lit)) n))))
-             (emit (ch)
-               (if (member ch '(#\Space #\Tab #\Newline #\Return #\Page))
-                   (unless last-space
-                     (write-char #\Space out)
-                     (setf last-space t))
-                   (progn
-                     (write-char ch out)
-                     (setf last-space nil)))))
-      (loop while (< i n)
-            do (cond
-                 ((starts-p "<!--") (skip-until "-->"))
-                 ((starts-p "<script") (skip-until "</script>"))
-                 ((starts-p "<style") (skip-until "</style>"))
-                 ((starts-p "<noscript") (skip-until "</noscript>"))
-                 ((char= (char s i) #\<)
-                  (let ((end (position #\> s :start i)))
-                    (setf i (if end (1+ end) n))))
-                 ((char= (char s i) #\&)
-                  (let ((semi (position #\; s :start (1+ i))))
-                    (if (and semi (< (- semi i) 12))
-                        (let ((ch (%html-entity-char (subseq s (1+ i) semi))))
-                          (if ch
-                              (progn (emit ch) (setf i (1+ semi)))
-                              (progn (emit #\&) (incf i))))
-                        (progn (emit #\&) (incf i)))))
-                 (t
-                  (emit (char s i))
-                  (incf i)))))
-    (string-trim '(#\Space) (get-output-stream-string out))))
+  "Readable text of HTML (a string or UTF-8 octets), parsed with html-protocol.
+   Drops comments and script/style/noscript/template; collapses whitespace."
+  (%page-text (html-protocol:parse (%body-string html))))
 
 (defun %doc-extract-package ()
   (or (find-package :doc-extract-protocol)
@@ -272,50 +218,25 @@
          (ignore-errors (funcall extract (symbol-value backend) html)))
         (t (ignore-errors (funcall extract html)))))))
 
-(defun %html-backend-bound-p ()
-  (%bound-symbol-value :html-protocol "*HTML-BACKEND*"))
-
-(defun %extract-via-html (html)
-  (let ((doc (%funcall :html-protocol "PARSE" html)))
-    (%funcall :html-protocol "ELEMENT-TEXT" doc)))
-
 (defun extract-page-text (html &key url)
-  "Extract readable text. Prefer doc-extract-protocol when loaded, then
-   html-protocol:PARSE + ELEMENT-TEXT if *HTML-BACKEND* is bound, else
-   STRIP-HTML-TAGS."
+  "Extract readable text. Prefer doc-extract-protocol when loaded (optional,
+   found at run time: it is a heavy system), else STRIP-HTML-TAGS through
+   html-protocol."
   (or (and (%doc-extract-package)
            (%extract-via-doc-extract html url))
-      (and (%html-backend-bound-p)
-           (%extract-via-html html))
       (strip-html-tags html)))
 
-(defun %ends-with (string suffix)
-  (let ((n (length string))
-        (m (length suffix)))
-    (and (>= n m) (string-equal string suffix :start1 (- n m)))))
-
 (defun %url-path (url)
-  (let* ((s (string-downcase (or url "")))
-         (cut (or (position #\? s) (position #\# s) (length s))))
-    (subseq s 0 cut)))
-
-(defun %binary-url-p (url)
-  "True for archives/media that fetch-page must not download."
-  (let ((path (%url-path url)))
-    (some (lambda (ext) (%ends-with path ext))
-          '(".zip" ".tar" ".gz" ".tgz" ".7z"
-            ".png" ".jpg" ".jpeg" ".gif" ".webp" ".ico"
-            ".mp4" ".mp3" ".wav" ".mov"
-            ".woff" ".woff2" ".ttf"))))
-
-(defun %url-looks-like-pdf (url)
-  (%ends-with (%url-path url) ".pdf"))
+  "Path of URL (no query or fragment), or NIL when it does not parse."
+  (ignore-errors (quri:uri-path (quri:uri (or url "")))))
 
 (defun %media-type (content-type)
+  "Lowercased type/subtype of CONTENT-TYPE, or NIL when absent or malformed."
   (when (and content-type (plusp (length (string content-type))))
-    (let* ((raw (string-trim '(#\Space #\Tab) (string content-type)))
-           (semi (position #\; raw)))
-      (string-downcase (if semi (subseq raw 0 semi) raw)))))
+    (let ((mt (ignore-errors (mime-protocol:parse-media-type (string content-type)))))
+      (and mt (string-downcase (format nil "~a/~a"
+                                       (mime-protocol:media-type-type mt)
+                                       (mime-protocol:media-type-subtype mt)))))))
 
 (defun %textual-media-type-p (mt)
   (and mt
@@ -325,6 +246,25 @@
            (search "/xml" mt)
            (search "json" mt)
            (search "javascript" mt))))
+
+(defun %url-media-type (url)
+  "→ (values type encoding) guessed from URL's path (mime-protocol:guess-type)."
+  (let ((path (%url-path url)))
+    (if (and path (plusp (length path)))
+        (mime-protocol:guess-type path)
+        (values nil nil))))
+
+(defun %binary-url-p (url)
+  "True for archives / media fetch-page must not download: a compressed
+   suffix (.gz, .tgz …) or a known type that is neither text nor PDF."
+  (multiple-value-bind (type encoding) (%url-media-type url)
+    (or (and encoding t)
+        (and type
+             (not (%textual-media-type-p type))
+             (not (%pdf-media-type-p type))))))
+
+(defun %url-looks-like-pdf (url)
+  (%pdf-media-type-p (values (%url-media-type url))))
 
 (defun %pdf-media-type-p (mt)
   (and mt (search "pdf" mt)))
@@ -343,6 +283,4 @@
       (t nil))))
 
 (defun %response-header (response name)
-  (let ((fn (%find-symbol :http-protocol "RESPONSE-HEADER")))
-    (when (and fn (fboundp fn))
-      (funcall fn response name))))
+  (http-protocol:response-header response name))
