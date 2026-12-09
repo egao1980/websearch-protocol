@@ -1,7 +1,7 @@
 (defsystem "websearch-protocol"
   :version "0.2.0"
   :description "CLOS web search protocol for cl-stack (SearXNG JSON + fetch-page)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.5.0")
                (:version "json-protocol" "0.3.0")
@@ -24,7 +24,7 @@
 (defsystem "websearch-protocol/capability"
   :version "0.2.0"
   :description "capability-protocol :web-search adapter over websearch-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("websearch-protocol" "capability-protocol")
   :serial t
