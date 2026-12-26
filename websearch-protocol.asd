@@ -1,10 +1,10 @@
 (defsystem "websearch-protocol"
-  :version "0.2.0"
+  :version "0.2.1"
   :description "CLOS web search protocol for cl-stack (SearXNG JSON + fetch-page)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.5.0")
-               (:version "json-protocol" "0.3.0")
+               (:version "json-protocol" "0.22.0")
                (:version "encoding-protocol" "0.3.0")
                (:version "html-protocol" "0.1.3")
                (:version "html-backend-plump" "0.1.3")

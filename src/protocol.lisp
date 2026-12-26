@@ -149,9 +149,6 @@
             :message (format nil "HTTP ~a" status)))))
 
 (defun %json-decode (source)
-  (unless json-protocol:*json-backend*
-    (error 'websearch-error
-           :message "json-protocol *json-backend* is unbound"))
   (json-protocol:decode source))
 
 ;;; --- page text -------------------------------------------------------------
