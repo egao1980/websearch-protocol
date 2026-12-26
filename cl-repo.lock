@@ -80,8 +80,8 @@
  (:system "http-protocol" :version "0.10.1" :index-digest
   "sha256:054795755aac87842247fdbc1e2ef53ae500ee64afbdcbd6d3b692b718e7cf04"
   :registry "https://ghcr.io")
- (:system "json-protocol" :version "0.3.0" :index-digest
-  "sha256:0c16cdd128ce8742ebd6aaa6fa1f9f89e8683351c52f32b00a96153b00d1a02c"
+ (:system "json-protocol" :version "0.22.0" :index-digest
+  "sha256:fdea12a6932059e781824fffa5273ed23c9f4fc2dd3fb5a2f3b77ec7fd9b0753"
   :registry "https://ghcr.io")
  (:system "local-time" :version "1.0.6" :index-digest
   "sha256:51437f01ec251339f582bee905a7175a3f2a62dee461d7ce8aff1854535d1689"
@@ -122,8 +122,8 @@
  (:system "secrets-protocol" :version "0.4.0" :index-digest
   "sha256:976e9283d81791cf376b86b9ce2683c2eec7cb05a95e63449afc7b3330073325"
   :registry "https://ghcr.io")
- (:system "serdes-protocol" :version "0.4.0" :index-digest
-  "sha256:f3081a32cb5198f7488e0065d93812d2ff2d0bf501d6088b97dec776d857eb87"
+ (:system "serdes-protocol" :version "0.7.0" :index-digest
+  "sha256:77916af7275f2d2b2bf4fa68da2c6807eb8683ee18dd95b2a64e6a4607ba3dbf"
   :registry "https://ghcr.io")
  (:system "sexp-protocol" :version "0.9.1" :index-digest
   "sha256:443d5bee003f42f4179cbe1ceee3d1270b3b57e9cfb0e8b6ffa0ac2bfbc75552"
@@ -152,4 +152,4 @@
 ;;; the project files this lock was resolved from
 (:inputs
  (("websearch-protocol.asd"
-   "sha256:16981b40b56d5626e2e13aa214a524dfced15b6e5ef07c1cf0b483d4970a0e88")))
+   "sha256:d2aef3c2ce51df4d7221583a49f8c449f317bf875124aa365c977220d2ef65c1")))
